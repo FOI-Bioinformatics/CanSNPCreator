@@ -498,6 +498,17 @@ def main():
         "each later scheme is rooted at a node of those before it, the seam, "
         "and the seam keeps the canSNPs of the scheme before it.",
     )
+    merge.add_argument(
+        "--genome-map",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="The genome map a scheme was extracted with: genome and node, tab "
+        "separated. Repeatable, in the order of the schemes. A genomes file lists "
+        "terminal nodes only, so only a map shows that a finer scheme places a "
+        "genome at an inner node; with it, such a genome is not reported as "
+        "leaving the merged scheme. The node names must be those of the scheme.",
+    )
     merge.add_argument("--outdir", required=True, help="Where to write the merged scheme.")
     merge.add_argument(
         "--organism", default=None, help="Names the merged scheme's files. Default: the first scheme's."
@@ -941,7 +952,12 @@ def run(args, parser, evaluate, place) -> int:
             contig_aliases=args.contig_aliases,
         )
     if args.command == "merge":
-        return cansnp_merge.main(schemes=args.scheme, outdir=args.outdir, organism=args.organism)
+        return cansnp_merge.main(
+            schemes=args.scheme,
+            outdir=args.outdir,
+            organism=args.organism,
+            genome_maps=args.genome_map,
+        )
     if args.command == "audit":
         return cansnp_audit.main(
             scheme_dir=args.scheme_dir,

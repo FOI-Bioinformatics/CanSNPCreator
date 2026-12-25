@@ -83,11 +83,13 @@ def resolving_below(coarse, outdir, seam):
     return sorted({rename(node) for path in tree for node in path} - {node for path in tree for node in path})
 
 
-def merge(tmp_path, *schemes, outdir=None):
+def merge(tmp_path, *schemes, outdir=None, genome_maps=()):
     outdir = outdir or str(tmp_path / "merged")
     arguments = ["merge"]
     for scheme in schemes:
         arguments += ["--scheme", scheme]
+    for genome_map in genome_maps:
+        arguments += ["--genome-map", str(genome_map)]
     return cli_run(*arguments, "--outdir", outdir, "--organism", ORGANISM), outdir
 
 
@@ -303,6 +305,82 @@ def test_a_genome_only_the_coarse_scheme_places_below_the_seam_is_reported(writt
     ]
     warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert any("GCF_000000002.1" in message and "'A'" in message for message in warned), warned
+
+
+def tiers_with_a_genome_the_fine_genomes_file_lacks(outdir, tmp_path):
+    """Two tiers in which the coarse one places GCF_000000002.1 below the seam
+    and the fine one's genomes file does not list it."""
+    coarse, fine = split_at(outdir, "A", tmp_path)
+    resolving_below(coarse, outdir, "A")
+    write(
+        os.path.join(coarse, ORGANISM + GENOMES_SUFFIX),
+        [
+            "genome\tnode\trole",
+            "GCF_000000001.1\tA.x1\trepresentative",
+            "GCF_000000002.1\tA.x2\trepresentative",
+        ],
+    )
+    write(
+        os.path.join(fine, ORGANISM + GENOMES_SUFFIX),
+        ["genome\tnode\trole", "GCF_000000001.1\tA.1\trepresentative"],
+    )
+    return coarse, fine
+
+
+def leaving(caplog):
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING and "GCF_000000002.1" in r.getMessage()
+    ]
+
+
+def test_a_genome_the_finer_tier_places_at_an_inner_node_does_not_leave(written, tmp_path, caplog):
+    # A genomes file lists terminal nodes only, so a genome the finer tier
+    # places at an inner node is in none of its rows; its genome map says
+    # where it is, and such a genome is not reported as leaving (issue #53).
+    caplog.set_level(logging.INFO)
+    outdir, _scores = written
+    coarse, fine = tiers_with_a_genome_the_fine_genomes_file_lacks(outdir, tmp_path)
+    genome_map = tmp_path / "fine_map.tsv"
+    write(genome_map, ["GCF_000000001.1_one.fna\tA.1", "GCA_000000002.2_two.fna\tA"])
+    status, merged = merge(tmp_path, coarse, fine, genome_maps=[genome_map])
+    assert status == 0
+    assert leaving(caplog) == []
+    assert sorted(read_scheme(merged).genomes) == [("GCF_000000001.1", "A.1", "representative")]
+    said = [r.getMessage() for r in caplog.records if "inner node" in r.getMessage()]
+    assert any("1 genome " in message and "GCF_000000002.1 (A)" in message for message in said), said
+
+
+def test_a_genome_the_map_places_at_no_node_of_the_merged_tree_still_leaves(written, tmp_path, caplog):
+    outdir, _scores = written
+    coarse, fine = tiers_with_a_genome_the_fine_genomes_file_lacks(outdir, tmp_path)
+    genome_map = tmp_path / "fine_map.tsv"
+    write(genome_map, ["GCF_000000002.1\tA.x2"])
+    status, _merged = merge(tmp_path, coarse, fine, genome_maps=[genome_map])
+    assert status == 0
+    (message,) = leaving(caplog)
+    assert "no node of the merged tree" in message
+
+
+def test_without_a_genome_map_the_warning_says_what_cannot_be_told(written, tmp_path, caplog):
+    outdir, _scores = written
+    coarse, fine = tiers_with_a_genome_the_fine_genomes_file_lacks(outdir, tmp_path)
+    status, _merged = merge(tmp_path, coarse, fine)
+    assert status == 0
+    (message,) = leaving(caplog)
+    assert "'A'" in message
+    assert "--genome-map" in message
+    assert "inner node" in message
+    assert "or not at all" in message  # leaving is one of two cases, not a finding
+
+
+def test_a_genome_map_that_cannot_be_read_exits_one(written, tmp_path, caplog):
+    outdir, _scores = written
+    coarse, fine = split_at(outdir, "A", tmp_path)
+    status, merged = merge(tmp_path, coarse, fine, genome_maps=[tmp_path / "absent.tsv"])
+    assert status == 1
+    assert not os.path.exists(merged)
 
 
 def test_a_genome_the_tiers_place_on_both_sides_of_the_seam_is_refused(written, tmp_path, caplog):
