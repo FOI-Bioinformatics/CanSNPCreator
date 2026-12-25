@@ -46,7 +46,7 @@ from cansnpscorer.findings import (
     problem,
     recommendation,
 )
-from cansnpscorer.helpers.data_utils import MINIMUM_SNPS_PER_NODE
+from cansnpscorer.helpers.data_utils import MINIMUM_SNPS_PER_NODE, ranking, reliability
 from cansnpscorer.helpers.file_utils import (
     ColumnRow,
     read_alignment,
@@ -578,6 +578,33 @@ def check_set_region(scheme: Scheme, region: int = 10000) -> list[Finding]:
     return findings
 
 
+def preference(score: ScoredSnp) -> tuple[bool | int, ...]:
+    """What makes one canSNP of a node better than another, in the order export
+    takes them (:func:`ranking`), without the contig and position: those only
+    make the choice repeatable, so two canSNPs that differ in nothing else are
+    equally good."""
+    return (*reliability(score), -score.total)
+
+
+def described(score: ScoredSnp) -> str:
+    """The score of a canSNP and what is known of its reliability, for a finding
+    that compares two: the terms of :func:`reliability` that are not at their
+    best, so that the reader sees why one is ranked before the other."""
+    known = []
+    if score.copies != 1:
+        known.append("lies in sequence that is not unique in the reference")
+    if score.discordant:
+        known.append(f"disagreed in {plural(score.discordant, 'genome')} of the typing report")
+    missing = score.missing + score.observed_missing
+    if missing:
+        known.append(f"is without a base in {plural(missing, 'genome')}")
+    return f"scores {score.total}" + "".join(f" and {text}" for text in known)
+
+
+def plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
 def check_against_scores(
     scheme: Scheme, scores: Sequence[ScoredSnp], reference: Reference, genome: str | None = None
 ) -> list[Finding]:
@@ -587,6 +614,10 @@ def check_against_scores(
     sequence, so they are matched by sequence, position and node. A
     candidate is offered only if it passed evaluate's filters, but the
     scheme's own SNP is looked up among all of them.
+    The candidate of a node is the one export takes (:func:`ranking`), and it
+    is offered in place of the scheme's SNP only where it is better by that
+    order: more reliable, or as reliable and scoring higher. A higher score
+    alone does not make it better.
     The scores are against one reference genome, so only the scheme's SNPs on
     that genome are compared.
     """
@@ -616,7 +647,7 @@ def check_against_scores(
             continue
         if score.contig not in reference.names:
             continue
-        if score.node not in best or score.total > best[score.node].total:
+        if score.node not in best or ranking(score) < ranking(best[score.node]):
             best[score.node] = score
 
     for snp in scheme.snps:
@@ -649,15 +680,15 @@ def check_against_scores(
                 )
             )
             continue
-        if candidate.total > current.total:
+        if preference(candidate) < preference(current):
             findings.append(
                 recommendation(
                     MODIFY,
                     "better-available",
                     snp.node,
-                    f"the scheme's SNP at {snp.sequence}:{snp.position} scores {current.total}, "
+                    f"the scheme's SNP at {snp.sequence}:{snp.position} {described(current)}, "
                     f"while a candidate "
-                    f"at {candidate.contig}:{candidate.position} scores {candidate.total}",
+                    f"at {candidate.contig}:{candidate.position} {described(candidate)}",
                 )
             )
 

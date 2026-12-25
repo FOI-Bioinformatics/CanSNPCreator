@@ -576,7 +576,7 @@ refused, with the hint to convert it with `CanSNPer2-database --convert`.
 | clustered set | | a node more than half of whose ranked canSNPs, and at least three, lie within `--set-region` bases (default 10000; 0 turns it off), so that one deletion removes most of the node's set from a genome |
 | reference base | `--reference` | a position whose reference base is neither allele; when most are, coordinates taken against another version of the assembly |
 | masked | `--reference`, `--masks` | a SNP in a masked region, such as a recombinant one |
-| better SNPs | `--reference`, `--scores` | a node where a higher scoring passing canSNP is available, or one the scores do not cover |
+| better SNPs | `--reference`, `--scores` | a node where a passing canSNP is available that `export` would take before the scheme's: a more reliable one, or one as reliable that scores higher; or a node the scores do not cover |
 | genomes | `--reference`, `--alignment`, and `--genome-map`, `--tree` or the scheme's own genomes file | the checks below |
 
 Every canSNP of the canSNP file is checked by the reference base, masked and
