@@ -8,6 +8,16 @@ scheme or file does.
 
 ## [Unreleased]
 
+### Fixed
+
+- `audit --scores` compares canSNPs in the order `export` takes them: by what
+  is known of their reliability first (unique sequence, agreement in a typing
+  report, genomes without a base), then by the score. Before, it compared the
+  score alone, so it advised replacing a canSNP that `export` had chosen with
+  one that scores higher but has a base in fewer genomes. The finding now
+  states what differs between the two. Two canSNPs that differ only in their
+  position are no longer reported as one being better (#54).
+
 ## [0.9.0] - 2026-11-23
 
 ### Changed

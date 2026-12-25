@@ -106,6 +106,53 @@ def test_a_scored_candidate_is_matched_on_its_sequence():
     assert "c2:4 scores 200" in findings[0].detail
 
 
+def test_a_higher_scoring_candidate_missing_in_more_genomes_is_not_offered():
+    # export takes the canSNP called in more genomes before the higher score
+    # (ranking), so audit must not advise the opposite replacement (issue #54)
+    scheme = scheme_with(snp("B", "c2", 2))
+    scores = [
+        ScoredSnp(contig="c2", position=2, node="B", total=100, terms={}, missing=1),
+        ScoredSnp(contig="c2", position=4, node="B", total=200, terms={}, missing=13),
+    ]
+    assert check_against_scores(scheme, scores, REFERENCE) == []
+
+
+def test_a_more_reliable_candidate_is_offered_although_it_scores_lower():
+    scheme = scheme_with(snp("B", "c2", 2))
+    scores = [
+        ScoredSnp(contig="c2", position=2, node="B", total=200, terms={}, missing=13),
+        ScoredSnp(contig="c2", position=4, node="B", total=100, terms={}, missing=1),
+    ]
+    (found,) = check_against_scores(scheme, scores, REFERENCE)
+    assert found.category == "better-available"
+    assert "c2:4" in found.detail
+    assert "without a base in 13 genomes" in found.detail
+    assert found.detail.endswith("without a base in 1 genome")
+
+
+def test_a_candidate_that_differs_only_in_position_is_not_offered():
+    # contig and position only make the choice repeatable; they do not make
+    # one canSNP better than another
+    scheme = scheme_with(snp("B", "c2", 4))
+    scores = [
+        ScoredSnp(contig="c2", position=2, node="B", total=100, terms={}),
+        ScoredSnp(contig="c2", position=4, node="B", total=100, terms={}),
+    ]
+    assert check_against_scores(scheme, scores, REFERENCE) == []
+
+
+def test_the_candidate_for_a_node_without_a_snp_is_the_one_export_takes():
+    scheme = scheme_with(snp("A", "c1", 3))
+    scores = [
+        ScoredSnp(contig="c1", position=3, node="A", total=100, terms={}),
+        ScoredSnp(contig="c2", position=2, node="B", total=100, terms={}, missing=1),
+        ScoredSnp(contig="c2", position=4, node="B", total=200, terms={}, missing=13),
+    ]
+    (found,) = check_against_scores(scheme, scores, REFERENCE)
+    assert found.category == "candidate-available"
+    assert "c2:2" in found.detail
+
+
 def test_a_scored_candidate_on_another_sequence_is_not_the_schemes():
     scheme = scheme_with(snp("B", "c2", 2))
     scores = [ScoredSnp(contig="c1", position=2, node="B", total=100, terms={})]
