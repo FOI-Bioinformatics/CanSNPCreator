@@ -8,6 +8,22 @@ scheme or file does.
 
 ## [Unreleased]
 
+### Added
+
+- `merge --genome-map`, the genome map a tier was extracted with. A genomes
+  file lists terminal nodes only, so only the map shows that the finer scheme
+  places a genome at an inner node. With it, a genome the coarse scheme places
+  at or below the seam and the map places at a node of the merged tree is
+  counted as placed (#53).
+
+### Fixed
+
+- `merge` no longer states that genomes leave the merged scheme when it cannot
+  know: without a genome map the warning says that the genomes have no row in
+  the merged genomes file, and that the finer scheme may place them at an inner
+  node or not at all. In the `brucella_genus` build the earlier warning named
+  304 genomes, of which the 300 checked were placed at inner nodes (#53).
+
 ## [0.9.0] - 2026-11-23
 
 ### Changed

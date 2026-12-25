@@ -15,9 +15,11 @@ CanSNPer2-data would reject later, at a point far from the cause.
 
 import logging
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
 
+from cansnpscorer.cansnp_export import ANY_ACCESSION
+from cansnpscorer.helpers.file_utils import read_genome_map
 from cansnpscorer.scheme import (
     CANSNP_COLUMNS,
     CANSNP_SUFFIX,
@@ -55,14 +57,32 @@ class Merged:
     """Each seam, and the nodes of the schemes before it that held its genomes below it."""
     left_out: list[tuple[str, str]]
     """Genome rows left out because their node is no longer a terminal node."""
+    inner: list[tuple[str, str]]
+    """Genomes without a row that a genome map places at an inner node, with the node."""
+
+
+def assembly(name: str) -> str:
+    """What a genome's name is matched on between a genomes file and a genome
+    map: the digits of the assembly accession it holds, so that GCA_ and GCF_
+    and two versions are one assembly, as in export; a name without an accession
+    is matched as written."""
+    found = ANY_ACCESSION.search(name)
+    return found.group(0)[4:13] if found else name
 
 
 def reference_key(references: Sequence[SchemeReference]) -> list[tuple[str, ...]]:
     return sorted((r.genome, r.strain, r.genbank_id, r.refseq_id, r.assembly_name) for r in references)
 
 
-def merge_schemes(schemes: Sequence[Scheme], names: Sequence[str]) -> tuple[Merged, list[str], list[str]]:
+def merge_schemes(
+    schemes: Sequence[Scheme],
+    names: Sequence[str],
+    mapped: Mapping[str, str] | None = None,
+) -> tuple[Merged, list[str], list[str]]:
     """Join schemes at their seams. Returns the merge, its problems and its warnings.
+
+    ``mapped`` is where the genome maps of the tiers place each genome, by
+    :func:`assembly`; None when no map was given.
 
     The first scheme is the coarsest. Each later one must share exactly one node
     with those before it, its own root, which is the seam; the seam keeps the
@@ -160,8 +180,14 @@ def merge_schemes(schemes: Sequence[Scheme], names: Sequence[str]) -> tuple[Merg
         )
     check_ranks(snps, "the merged canSNPs", problems)
 
-    genomes, left_out = merge_genomes(
-        schemes, set(hierarchy.leaves) if hierarchy else set(), problems, warnings, replaced
+    genomes, left_out, inner = merge_genomes(
+        schemes,
+        set(hierarchy.leaves) if hierarchy else set(),
+        problems,
+        warnings,
+        replaced,
+        mapped,
+        {node for path in paths for node in path},
     )
     return (
         Merged(
@@ -172,6 +198,7 @@ def merge_schemes(schemes: Sequence[Scheme], names: Sequence[str]) -> tuple[Merg
             seams=seams,
             replaced=replaced,
             left_out=left_out,
+            inner=inner,
         ),
         problems,
         warnings,
@@ -184,15 +211,24 @@ def merge_genomes(
     problems: list[str],
     warnings: list[str],
     replaced: Mapping[str, Sequence[str]],
-) -> tuple[list[tuple[str, str, str]], list[tuple[str, str]]]:
+    mapped: Mapping[str, str] | None = None,
+    held: Set[str] = frozenset(),
+) -> tuple[list[tuple[str, str, str]], list[tuple[str, str]], list[tuple[str, str]]]:
     """The genomes of all schemes, at terminal nodes of the merged tree.
 
     The coarse scheme lists the finer scheme's genomes at the seam, or at the
     nodes below it that the finer scheme replaced; merged, those nodes are inner
     nodes or gone, and the genomes file lists terminal nodes only, so those rows
     are left out, and the finer scheme places the genomes. A genome one scheme uses as its outgroup and
-    another places at a node stays placed. A genome left out that no scheme
-    places at a terminal node leaves the merged scheme, and is reported.
+    another places at a node stays placed.
+
+    A genome left out that no scheme lists at a terminal node has no row in the
+    merged genomes file. The finer scheme may still place it, at an inner node,
+    which no genomes file shows; only a genome map does. With ``mapped``, a
+    genome the maps place at a node the merged tree holds (``held``) is
+    returned as placed at an inner node, and the others are reported as
+    leaving the merged scheme. Without it the two cannot be told apart, and the
+    warning says so.
     """
     seam_of = {node: seam for seam, nodes in replaced.items() for node in [seam, *nodes]}
     placed: dict[str, dict[str, list[str]]] = {}
@@ -220,21 +256,40 @@ def merge_genomes(
         rows.append((genome, node, min(roles, key=ROLE_ORDER.__getitem__)))
     moved = {genome for genome, _node in left_out}
     lost: dict[str, list[str]] = {}
+    inner: list[tuple[str, str]] = []
     for genome, node in left_out:
-        if genome not in placed and genome not in outgroup:
+        if genome in placed or genome in outgroup:
+            continue
+        at = mapped.get(assembly(genome)) if mapped is not None else None
+        if at is not None and at in held:
+            inner.append((genome, at))
+        else:
             lost.setdefault(seam_of.get(node, node), []).append(genome)
     for seam, genomes in sorted(lost.items()):
-        warnings.append(
-            f"{len(genomes)} genomes placed below {seam!r} by a scheme before the finer one are "
-            f"placed by no scheme after it, and leave the merged scheme: {', '.join(sorted(genomes)[:5])}"
+        listed = (
+            f"{len(genomes)} genomes placed at or below {seam!r} by a scheme before the finer one "
+            f"are at no terminal node of a scheme after it"
         )
+        examples = ", ".join(sorted(genomes)[:5])
+        if mapped is None:
+            warnings.append(
+                f"{listed}, so the merged genomes file does not list them. A genomes file lists "
+                f"terminal nodes only: the finer scheme may place them at an inner node, or not "
+                f"at all, in which case they leave the merged scheme. Give the genome map of the "
+                f"finer scheme with --genome-map to tell the two apart: {examples}"
+            )
+        else:
+            warnings.append(
+                f"{listed}, and the genome maps place them at no node of the merged tree, so "
+                f"they leave the merged scheme: {examples}"
+            )
     rows += [
         (genome, "", role)
         for genome, role in sorted(outgroup.items())
         if genome not in placed and genome not in moved
     ]
     rows.sort(key=lambda row: (ROLE_ORDER[row[2]], row[1], row[0]))
-    return rows, sorted(left_out)
+    return rows, sorted(left_out), sorted(inner)
 
 
 def write_merged(merged: Merged, outdir: str, organism: str) -> list[str]:
@@ -289,18 +344,39 @@ def write_merged(merged: Merged, outdir: str, organism: str) -> list[str]:
     return written
 
 
-def main(schemes: Sequence[str] = (), outdir: str = ".", organism: str | None = None) -> int:
+def read_placements(genome_maps: Sequence[str]) -> dict[str, str] | None:
+    """Where the genome maps place each genome, by :func:`assembly`; None when
+    no map was given. A genome two maps place, as the coarse tier's and the
+    finer tier's both do for a genome below the seam, keeps the node of the
+    later map, so give the maps in the order of their schemes."""
+    if not genome_maps:
+        return None
+    mapped: dict[str, str] = {}
+    for path in genome_maps:
+        for node, genomes in read_genome_map(path).items():
+            for genome in genomes:
+                mapped[assembly(genome)] = node
+    return mapped
+
+
+def main(
+    schemes: Sequence[str] = (),
+    outdir: str = ".",
+    organism: str | None = None,
+    genome_maps: Sequence[str] = (),
+) -> int:
     """Merge schemes given coarsest first. Returns an exit status."""
     if len(schemes) < 2:
         logging.error("merge joins at least two schemes, each given with --scheme")
         return 1
     try:
         read = [read_scheme(directory) for directory in schemes]
+        mapped = read_placements(genome_maps)
     except (OSError, SchemeError, ValueError) as error:
         logging.error(error)
         return 1
 
-    merged, problems, warnings = merge_schemes(read, list(schemes))
+    merged, problems, warnings = merge_schemes(read, list(schemes), mapped)
     if not report(problems, warnings, "schemes"):
         return 2
     written = write_merged(merged, outdir, organism or read[0].organism)
@@ -315,6 +391,14 @@ def main(schemes: Sequence[str] = (), outdir: str = ".", organism: str | None = 
             f"{len(merged.left_out)} genome rows at a node that is no longer terminal were left "
             f"out, since the genomes file lists terminal nodes; the finer scheme places them: "
             f"{', '.join(f'{genome} ({node})' for genome, node in merged.left_out[:5])}"
+        )
+    if merged.inner:
+        count = len(merged.inner)
+        logging.info(
+            f"{count} {'genome' if count == 1 else 'genomes'} without a row in the merged genomes "
+            f"file {'is' if count == 1 else 'are'} placed at an inner node by the genome map, and "
+            f"so {'stays' if count == 1 else 'stay'} in the merged scheme: "
+            f"{', '.join(f'{genome} ({node})' for genome, node in merged.inner[:5])}"
         )
     nodes = {node for path in merged.paths for node in path}
     logging.info(

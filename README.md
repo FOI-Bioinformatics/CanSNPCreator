@@ -439,9 +439,21 @@ The coarse scheme need not end at the seam. Its alignment often still tells
 some of the subgroup apart, so its tree has nodes below the seam; the finer
 scheme replaces them, with their canSNPs and genome rows, and the run names
 them in a warning. Those nodes are not checked against the finer scheme's, so a
-site they used does not count as a collision. A genome the coarse scheme places
-below the seam and the finer one does not place at all would leave the merged
-scheme, and is named in a warning.
+site they used does not count as a collision.
+
+A genome the coarse scheme places at or below the seam, and that no later scheme
+lists at a terminal node, has no row in the merged genomes file. The finer
+scheme may still place it, at an inner node, which a genomes file does not
+show, or it may not place it at all, in which case the genome leaves the merged
+scheme. Give the genome map the finer scheme was extracted with as
+`--genome-map` (repeatable, in the order of the schemes) to tell the two apart:
+a genome the map places at a node of the merged tree is counted as placed, and
+only the others are named in a warning as leaving. The node names of the map
+must be those of the scheme, so after `name` or `collapse --rename` give the map
+with the new names. A node that `export --prune` left out is not in the merged
+tree, so a genome the map places there is still named, although export counted
+it at the nearest node above. Without a map the warning names all such genomes
+and says that it cannot tell.
 
 Nothing is written when the schemes do not fit, and each refusal names what is
 wrong:
